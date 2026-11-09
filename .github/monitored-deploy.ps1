@@ -1,6 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$Image,
-    [Parameter(Mandatory)][string]$Version
+    [Parameter(Mandatory)][string]$Version,
+    [string]$Name = 'greendex',
+    [int]$Port = 8000,
+    [switch]$SkipPull
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,7 +19,7 @@ function Save-Markers {
 }
 
 try {
-    $python = (Get-Command python -CommandType Application -ErrorAction Stop).Source
+    $python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $process = Start-Process -FilePath $python -ArgumentList '-u', '.github/monitor.py' `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $directory 'monitor.stdout.log') `
@@ -31,7 +34,7 @@ try {
     $markers.start = [DateTimeOffset]::UtcNow.ToString('o')
     $markers.outcome = 'running'
     Save-Markers
-    & "$PSScriptRoot/deploy.ps1" -Image $Image -Version $Version
+    & "$PSScriptRoot/deploy.ps1" -Image $Image -Version $Version -Name $Name -Port $Port -SkipPull:$SkipPull
     $markers.outcome = 'success'
 } catch {
     $failure = $_
