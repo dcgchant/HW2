@@ -1,0 +1,70 @@
+name: Deploy to Windows
+
+on:
+  workflow_call:
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  replace-container:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 15
+    env:
+      MONITOR_DIR: verification/deploy-${{ github.run_id }}-${{ github.run_attempt }}
+      MONITOR_URL: http://127.0.0.1:8000/api/analyze
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command ". '{0}'"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Docker and isolate registry credentials
+        run: |
+          $engine = docker info --format '{{.OSType}}/{{.Architecture}}'
+          if ($LASTEXITCODE -ne 0 -or $engine -notmatch '^linux/(x86_64|amd64)$') {
+            throw 'The runner must have access to Docker Desktop in Linux x64 container mode.'
+          }
+          $endpoint = docker context inspect --format '{{.Endpoints.docker.Host}}'
+          if ($LASTEXITCODE -ne 0 -or $endpoint -notlike 'npipe://*') {
+            throw 'A local Docker Desktop named pipe is required.'
+          }
+          $config = Join-Path $env:RUNNER_TEMP "greendex-docker-${{ github.run_id }}-${{ github.run_attempt }}"
+          New-Item -ItemType Directory -Path $config -Force | Out-Null
+          # Prevent the Docker CLI from auto-selecting the user's credential store.
+          [IO.File]::WriteAllText((Join-Path $config 'config.json'), '{"auths":{"https://index.docker.io/v1/":{}}}')
+          [IO.File]::AppendAllLines($env:GITHUB_ENV, @("DOCKER_CONFIG=$config", "DOCKER_HOST=$endpoint"))
+
+      - name: Sign in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Monitor the analysis API before, during and after deployment
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          $image = "docker.io/$env:DOCKERHUB_USERNAME/greendex:${{ github.sha }}"
+          ./.github/monitored-deploy.ps1 -Image $image -Version '${{ github.sha }}'
+
+      - name: Print verification log and write Actions Summary
+        if: always()
+        run: python .github/monitor.py summary
+
+      - name: Upload UTF-8 deployment verification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: greendex-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MONITOR_DIR }}/
+          if-no-files-found: warn

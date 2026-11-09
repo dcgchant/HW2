@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import os
 from pathlib import Path
 import threading
 import time
@@ -14,6 +15,7 @@ from classifier import Classifier, InvalidImage
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10 * 1024 * 1024
+DEPLOYMENT_VERSION = os.environ.get("DEPLOYMENT_VERSION", "local")
 # The bounded request fits in memory; prevent multipart files spilling to disk.
 MultiPartParser.spool_max_size = MAX_BYTES + 64 * 1024
 logger = logging.getLogger("uvicorn.error")
@@ -75,6 +77,7 @@ class UploadLimit:
             if message["type"] == "http.response.start":
                 message["headers"] = list(message.get("headers", [])) + [
                     (b"x-content-type-options", b"nosniff"),
+                    (b"x-deployment-version", DEPLOYMENT_VERSION.encode("ascii")),
                     (b"referrer-policy", b"no-referrer"),
                     (b"content-security-policy", b"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
                     (b"cache-control", b"no-store")]
@@ -94,7 +97,8 @@ async def index():
 @app.get("/api/health")
 async def health():
     ready = app.state.classifier is not None
-    return JSONResponse({"ready": ready, "model": "ViT INT8 · 실내 식물 47개 범주", "provider": "CPUExecutionProvider"},
+    return JSONResponse({"ready": ready, "model": "ViT INT8 · 실내 식물 47개 범주", "provider": "CPUExecutionProvider",
+                         "preprocessing": "full-and-center-crop-v1"},
                         status_code=200 if ready else 503)
 
 

@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: docker-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Let an active container replacement finish before deploying another commit.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -39,19 +40,30 @@ jobs:
           done
           exit 1
 
+      - name: Sign in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Publish verified image to Docker Hub
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME GitHub secret}"
-          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub secret}"
-          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
-          trap 'docker logout >/dev/null' EXIT
           image="docker.io/${DOCKERHUB_USERNAME}/greendex"
           docker tag greendex:ci "$image:$GITHUB_SHA"
           docker tag greendex:ci "$image:latest"
           docker push "$image:$GITHUB_SHA"
           docker push "$image:latest"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

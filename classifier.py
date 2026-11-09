@@ -57,18 +57,16 @@ class Classifier:
                     image = ImageOps.exif_transpose(source).convert("RGB")
                     original_size = list(image.size)
                     size = self.preprocessor["size"]
-                    image = image.resize((size["width"], size["height"]), Image.Resampling.BILINEAR)
         except InvalidImage:
             raise
         except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError,
                 Image.DecompressionBombWarning) as error:
             raise InvalidImage("이미지를 읽을 수 없습니다. 손상되지 않은 JPG, PNG, WebP 파일을 선택해 주세요.") from error
-        pixels = np.asarray(image, dtype=np.float32) * self.preprocessor["rescale_factor"]
-        pixels = (pixels - np.array(self.preprocessor["image_mean"], dtype=np.float32)) / np.array(self.preprocessor["image_std"], dtype=np.float32)
-        tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None], dtype=np.float32)
-        logits = self.session.run(None, {self.input_name: tensor})[0][0]
-        if logits.shape != (47,) or not np.isfinite(logits).all():
-            raise RuntimeError("Invalid model output")
+        width, height = image.size
+        # Average the full image with a centered view that trims edge clutter.
+        center = image.crop((width // 10, height // 10, width - width // 10, height - height // 10))
+        target_size = (size["width"], size["height"])
+        logits = (self._predict(image, target_size) + self._predict(center, target_size)) / 2
         scores = np.exp(logits - logits.max())
         scores /= scores.sum()
         predictions = [{"label": self.config["id2label"][str(int(i))], "name_ko": KO_NAMES[int(i)],
@@ -76,3 +74,13 @@ class Classifier:
         return {"predictions": predictions, "image_size": original_size,
                 "uncertain": predictions[0]["score"] < 0.6,
                 "notice": "47개 학습 범주 안에서 계산한 추정치입니다. 점수는 정답 확률이나 정확도가 아닙니다. 식물이 아닌 사진과 미지원 식물도 후보가 나올 수 있습니다."}
+
+    def _predict(self, image, size):
+        pixels = np.asarray(image.resize(size, Image.Resampling.BILINEAR), dtype=np.float32)
+        pixels *= self.preprocessor["rescale_factor"]
+        pixels = (pixels - np.array(self.preprocessor["image_mean"], dtype=np.float32)) / np.array(self.preprocessor["image_std"], dtype=np.float32)
+        tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None], dtype=np.float32)
+        logits = self.session.run(None, {self.input_name: tensor})[0][0]
+        if logits.shape != (47,) or not np.isfinite(logits).all():
+            raise RuntimeError("Invalid model output")
+        return logits

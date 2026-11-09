@@ -99,7 +99,36 @@ GitHub Actions를 사용하려면 Docker Hub에 `greendex` 저장소를 준비�
 | `DOCKERHUB_USERNAME` | Docker Hub 사용자 이름 |
 | `DOCKERHUB_TOKEN` | 해당 저장소에 push할 수 있는 Docker Hub 액세스 토큰 |
 
-`main`으로 향하는 PR은 이미지 빌드와 HTTP 준비 상태를 확인합니다. `main`에 push하면 같은 검사를 통과한 이미지를 `<Docker Hub 사용자 이름>/greendex:latest`와 커밋 SHA 태그로 게시합니다. 토큰은 게시 단계에서만 사용됩니다. 첫 push 후 GitHub **Actions → Docker CI**에서 빌드 및 게시 결과를 확인할 수 있습니다.
+`main`으로 향하는 PR은 이미지 빌드와 HTTP 준비 상태를 확인합니다. `main`에 push하면 같은 검사를 통과한 이미지를 `<Docker Hub 사용자 이름>/greendex:latest`와 커밋 SHA 태그로 게시합니다. 게시와 배포는 같은 `docker/login-action`과 두 Secrets를 사용합니다.
+
+## Windows Runner 자동 배포
+
+저장소에 등록된 `self-hosted`, `Windows`, `X64` Runner가 온라인이어야 합니다. Runner 계정에서 Windows PowerShell과 Python 3.14를 사용할 수 있고, Docker Desktop이 Linux 컨테이너 모드로 동작해야 합니다. Runner를 대화형으로 등록한 경우 Runner 프로세스와 Docker Desktop을 실행 상태로 유지하세요.
+
+`main`의 Docker Hub 게시가 성공하면 CI가 배포 워크플로를 호출합니다. Runner는 커밋 SHA 이미지의 CPU 모델 준비 상태를 확인한 뒤 [http://127.0.0.1:8000](http://127.0.0.1:8000)에 바인딩된 Nginx 프록시의 업스트림을 전환합니다. 이전 백엔드를 유지해 전환 실패 시 복구할 수 있습니다. 기존 컨테이너가 포트를 직접 바인딩하는 경우 프록시를 처음 도입하는 전환에서 짧은 연결 공백이 생길 수 있습니다.
+
+독립 모니터가 정상 분석 응답을 관측한 뒤 배포를 시작합니다. 고정 합성 PNG를 실제 분석 API에 보내고 응답 완료 후 1초를 기다립니다. 배포 완료 후에도 30초 이상 관측합니다. GitHub **Actions → Docker CI**의 Summary에 관측 결과와 버전 전환이 표시되며, UTF-8 요청 기록은 Artifacts에 저장됩니다. 요청 사이의 기록 공백은 미검증 구간입니다.
+
+```powershell
+docker ps --filter 'name=greendex'
+docker logs --tail 60 greendex-proxy
+Invoke-RestMethod http://127.0.0.1:8000/api/health
+```
+
+Runner 설치 폴더(`actions-runner/`), 작업 폴더, 로그, 등록 자격증명과 임시 Docker 로그인 설정은 저장소에 추가하지 않습니다. 자동 배포용 Docker 인증 설정은 Runner 임시 폴더를 사용합니다.
+
+## 전처리 개선 평가
+
+기존 ViT INT8 가중치를 유지하고 전체 이미지와 가장자리를 10%씩 자른 중앙 이미지의 logits를 평균합니다. iNaturalist Research Grade 관측에서 기존 라벨에 대응하는 10종의 CC BY·CC0 사진을 종당 10건 사용했습니다. 종별로 3건을 튜닝, 7건을 최종 평가로 미리 분리했습니다. 사진과 저작자·출처·라이선스 매니페스트는 로컬 검증 폴더에 보관합니다. [iNaturalist 사진 라이선스 안내](https://help.inaturalist.org/en/support/solutions/articles/151000175695)
+
+튜닝 데이터의 기존 Top-1 오답 11건 중 고무나무가 3건, 알로에·극락조화·은방울꽃이 각각 2건이었습니다. 중앙 크롭과 좌우 반전 두 후보를 각각 전체 이미지와 결합해 비교했습니다. 두 후보가 모두 Top-1 21/30, Top-3 24/30으로 같아 중앙 크롭을 선택했습니다. 기존 모델은 각각 19/30, 24/30이었습니다.
+
+| 동일 최종 평가 70건 | Top-1 | Top-3 | 평균 CPU 분석 시간 |
+| --- | ---: | ---: | ---: |
+| 기존 전체 이미지 | 41/70 (58.6%) | 54/70 (77.1%) | 44.8 ms |
+| 전체 + 중앙 크롭 | 50/70 (71.4%) | 57/70 (81.4%) | 87.3 ms |
+
+기존 Top-1 오답 9건을 바로잡았고, 기존 정답이 오답으로 바뀐 건은 없었습니다. 10종의 표본 비교 결과이며 모델이 지원하는 전체 47개 범주의 정확도는 이 평가로 산출하지 않았습니다.
 
 ## 저장소 구성
 
@@ -113,6 +142,8 @@ static/            HTML, CSS, JavaScript, 앱 아이콘
 Dockerfile         Linux CPU 이미지 빌드 및 모델 추론 검증
 .dockerignore      Docker 빌드 컨텍스트의 파일 허용 목록
 .github/workflows/ci.yml   GitHub Actions 빌드 및 Docker Hub 게시
+.github/workflows/deploy.yml   게시 성공 후 Windows Runner 배포
+.github/deploy.ps1   컨테이너 교체, 준비 상태 확인, 실패 시 복구
 README.md          설치 및 실행 안내
 .gitignore         공유할 파일의 허용 목록
 ```

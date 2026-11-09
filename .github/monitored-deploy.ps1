@@ -1,0 +1,49 @@
+param(
+    [Parameter(Mandatory)][string]$Image,
+    [Parameter(Mandatory)][string]$Version
+)
+
+$ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+New-Item -ItemType Directory -Path $env:MONITOR_DIR -Force | Out-Null
+$directory = $env:MONITOR_DIR
+$markers = @{ version = $Version; outcome = 'preflight failed' }
+$process = $null
+$failure = $null
+
+function Save-Markers {
+    [IO.File]::WriteAllText((Join-Path $directory 'deployment.json'), ($markers | ConvertTo-Json -Compress))
+}
+
+try {
+    $python = (Get-Command python -CommandType Application -ErrorAction Stop).Source
+    $process = Start-Process -FilePath $python -ArgumentList '-u', '.github/monitor.py' `
+        -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput (Join-Path $directory 'monitor.stdout.log') `
+        -RedirectStandardError (Join-Path $directory 'monitor.stderr.log')
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while (-not (Test-Path -LiteralPath (Join-Path $directory 'ready'))) {
+        if ($process.HasExited -or [DateTime]::UtcNow -ge $deadline) {
+            throw 'The monitoring process did not record a successful analysis before deployment.'
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    $markers.start = [DateTimeOffset]::UtcNow.ToString('o')
+    $markers.outcome = 'running'
+    Save-Markers
+    & "$PSScriptRoot/deploy.ps1" -Image $Image -Version $Version
+    $markers.outcome = 'success'
+} catch {
+    $failure = $_
+    if ($markers.start) { $markers.outcome = 'failed' }
+} finally {
+    if ($markers.start) { $markers.end = [DateTimeOffset]::UtcNow.ToString('o') }
+    Save-Markers
+    if ($process) {
+        if ($markers.start -and -not $process.HasExited) { Start-Sleep -Seconds 32 }
+        New-Item -ItemType File -Path (Join-Path $directory 'stop') -Force | Out-Null
+        if (-not $process.WaitForExit(10000)) { Stop-Process -Id $process.Id }
+        if ($process.ExitCode -ne 0 -and -not $failure) { throw 'The monitoring process exited unsuccessfully.' }
+    }
+}
+if ($failure) { throw $failure }
