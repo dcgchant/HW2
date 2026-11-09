@@ -46,7 +46,9 @@ try {
         if ($markers.start -and -not $process.HasExited) { Start-Sleep -Seconds 32 }
         New-Item -ItemType File -Path (Join-Path $directory 'stop') -Force | Out-Null
         if (-not $process.WaitForExit(10000)) { Stop-Process -Id $process.Id }
-        if ($process.ExitCode -ne 0 -and -not $failure) { throw 'The monitoring process exited unsuccessfully.' }
+        if (-not (Test-Path -LiteralPath (Join-Path $directory 'finished')) -and -not $failure) {
+            throw 'The monitoring process exited without completing its request log.'
+        }
     }
 }
 if ($failure) { throw $failure }

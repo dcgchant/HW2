@@ -139,3 +139,4 @@ if __name__ == "__main__":
         summarize(directory)
     else:
         monitor(directory, os.environ["MONITOR_URL"])
+        (directory / "finished").touch()
