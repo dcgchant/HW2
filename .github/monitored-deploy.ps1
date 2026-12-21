@@ -8,8 +8,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
-New-Item -ItemType Directory -Path $env:MONITOR_DIR -Force | Out-Null
-$directory = $env:MONITOR_DIR
+$directory = (New-Item -ItemType Directory -Path $env:MONITOR_DIR -Force).FullName
+if (Test-Path -LiteralPath (Join-Path $directory 'probe.json')) {
+    throw 'Use a fresh MONITOR_DIR for each deployment.'
+}
+$env:MONITOR_DIR = $directory
 $markers = @{ version = $Version; outcome = 'preflight failed' }
 $process = $null
 $failure = $null

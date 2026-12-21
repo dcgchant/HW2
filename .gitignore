@@ -24,3 +24,4 @@
 !/.github/deploy.ps1
 !/.github/monitored-deploy.ps1
 !/.github/monitor.py
+!/.github/test_monitor.py

@@ -23,6 +23,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test deployment verification rules
+        run: python3 -m unittest discover -s .github -v
+
       - name: Build image and verify CPU inference
         run: docker build --pull --platform linux/amd64 --tag greendex:ci .
 

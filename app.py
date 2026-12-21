@@ -16,6 +16,7 @@ from classifier import Classifier, InvalidImage
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10 * 1024 * 1024
 DEPLOYMENT_VERSION = os.environ.get("DEPLOYMENT_VERSION", "local")
+PREPROCESSING = "full-and-center-crop-v1"
 # The bounded request fits in memory; prevent multipart files spilling to disk.
 MultiPartParser.spool_max_size = MAX_BYTES + 64 * 1024
 logger = logging.getLogger("uvicorn.error")
@@ -98,7 +99,7 @@ async def index():
 async def health():
     ready = app.state.classifier is not None
     return JSONResponse({"ready": ready, "model": "ViT INT8 · 실내 식물 47개 범주", "provider": "CPUExecutionProvider",
-                         "preprocessing": "full-and-center-crop-v1"},
+                         "preprocessing": PREPROCESSING, "deployment_version": DEPLOYMENT_VERSION},
                         status_code=200 if ready else 503)
 
 
@@ -121,6 +122,8 @@ async def analyze(file: UploadFile = File(...)):
         result = await run_in_threadpool(app.state.classifier.classify, data)
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         result["model"] = "ViT INT8 / CPU / 47 classes"
+        result["preprocessing"] = PREPROCESSING
+        result["deployment_version"] = DEPLOYMENT_VERSION
         return result
     except InvalidImage as error:
         raise HTTPException(400, str(error)) from error

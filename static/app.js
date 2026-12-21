@@ -4,7 +4,10 @@ const input = $("file-input"), analyze = $("analyze");
 let selected = null, previewURL = null, ready = false, busy = false;
 function showError(message) { $("error").textContent = message; $("error").hidden = !message; }
 function updateButton() { analyze.disabled = !selected || !ready || busy; }
-function clearResult() { $("results").hidden = true; $("empty-result").hidden = false; }
+function clearResult() {
+  $("results").hidden = true; $("empty-result").hidden = false;
+  $("estimate").textContent = "AI 추정";
+}
 function clearSelection() {
   if (previewURL) URL.revokeObjectURL(previewURL);
   previewURL = null; selected = null; input.value = "";
@@ -62,7 +65,9 @@ function render(result) {
     const meter = document.createElement("progress"); meter.className = "meter"; meter.max = 1; meter.value = candidate.score; meter.setAttribute("aria-label", `${candidate.name_ko} 모델 상대 점수`);
     heading.append(name, score); row.append(heading, label, meter); $("candidates").append(row);
   }
+  const method = result.preprocessing === "full-and-center-crop-v1" ? "전체 사진 + 중앙 크롭" : "전체 사진";
   $("timing").textContent = `${result.image_size.join(" × ")} px · ${(result.elapsed_ms / 1000).toFixed(2)}초 · CPU`;
+  $("estimate").textContent = `${method} · ${(result.deployment_version || "local").slice(0, 12)}`;
   $("uncertain").hidden = !result.uncertain;
   $("empty-result").hidden = true; $("results").hidden = false;
 }

@@ -79,7 +79,7 @@ python run.py --port 8001
 
 몬스테라·알로에·난초 등 모델이 학습한 47개 범주만 비교합니다. 모든 식물 종을 식별하거나 비식물 사진을 감지하는 도구는 아닙니다. 지원하지 않는 식물이나 식물이 아닌 사진도 후보가 나올 수 있습니다. 한글 이름은 참고용이며 원래 모델 라벨을 함께 표시합니다. 최대 상대 점수가 60% 미만이면 불확실 안내를 추가하지만 이 기준도 정확도 보장은 아닙니다. 식용·독성 판단에는 사용하지 마세요.
 
-실제 JPG·PNG·WebP 분류, 빈 파일·손상 파일·크기 초과·화소 제한 등 **API 검증 15개를 통과**했습니다. 실제 Chrome에서는 초기 화면과 모델 준비 상태까지 확인했습니다. **브라우저의 파일 선택·미리보기·분석 결과 표시까지 이어지는 전체 흐름은 아직 검증을 완료하지 못했습니다.** API 성공을 브라우저 검증 성공으로 간주하지 않습니다.
+실제 JPG·PNG·WebP 분류, 빈 파일·손상 파일·크기 초과·화소 제한 등 API 검증 15개를 통과했습니다. Chrome에서 사진을 선택하면 미리보기가 나타나며 분석 결과 상단에 서버가 응답한 전처리 방식과 배포 버전이 표시됩니다. `/api/health`와 `/api/analyze`의 JSON에도 `preprocessing`, `deployment_version`이 포함됩니다.
 
 ## Docker 실행 및 자동 게시
 
@@ -107,7 +107,14 @@ GitHub Actions를 사용하려면 Docker Hub에 `greendex` 저장소를 준비�
 
 `main`의 Docker Hub 게시가 성공하면 CI가 배포 워크플로를 호출합니다. Runner는 커밋 SHA 이미지의 CPU 모델 준비 상태를 확인한 뒤 [http://127.0.0.1:8000](http://127.0.0.1:8000)에 바인딩된 Nginx 프록시의 업스트림을 전환합니다. 이전 백엔드를 유지해 전환 실패 시 복구할 수 있습니다. 기존 컨테이너가 포트를 직접 바인딩하는 경우 프록시를 처음 도입하는 전환에서 짧은 연결 공백이 생길 수 있습니다.
 
-독립 모니터가 정상 분석 응답을 관측한 뒤 배포를 시작합니다. 고정 합성 PNG를 실제 분석 API에 보내고 응답 완료 후 1초를 기다립니다. 배포 완료 후에도 30초 이상 관측합니다. GitHub **Actions → Docker CI**의 Summary에 관측 결과와 버전 전환이 표시되며, UTF-8 요청 기록은 Artifacts에 저장됩니다. 요청 사이의 기록 공백은 미검증 구간입니다.
+처음 설치할 때는 8000번 포트가 비어 있는 상태에서 다음 두 명령으로 기준 버전을 먼저 실행합니다. 이미 프록시가 서비스 중이면 이 단계를 건너뜁니다. 모니터는 배포 전 실제 분석이 성공할 때만 전환을 시작합니다.
+
+```powershell
+docker build --platform linux/amd64 -t greendex:initial .
+./.github/deploy.ps1 -Image greendex:initial -Version initial -SkipPull
+```
+
+별도 프로세스가 고정 합성 PNG를 실제 분석 API에 보내고 응답 완료 후 1초를 기다립니다. 배포 후에도 30초 이상 관측합니다. 어느 구간에서든 실패가 있거나, 전·중·후 중 관측하지 못한 구간이 있거나, 배포 후 응답 버전이 목표 커밋과 다르면 검증이 실패합니다. GitHub **Actions → Docker CI**의 Summary에 각 구간의 성공 건수와 버전이 표시되며, UTF-8 요청 기록은 Artifacts에 저장됩니다. 요청 사이의 기록 공백은 미검증 구간입니다. 검증 규칙은 Python 3.11 이상에서 `python -m unittest discover -s .github -v`로 테스트합니다.
 
 ```powershell
 docker ps --filter 'name=greendex'
@@ -144,6 +151,9 @@ Dockerfile         Linux CPU 이미지 빌드 및 모델 추론 검증
 .github/workflows/ci.yml   GitHub Actions 빌드 및 Docker Hub 게시
 .github/workflows/deploy.yml   게시 성공 후 Windows Runner 배포
 .github/deploy.ps1   컨테이너 교체, 준비 상태 확인, 실패 시 복구
+.github/monitored-deploy.ps1   배포 전후 모니터 프로세스 관리
+.github/monitor.py   분석 API 요청, 버전 검사 및 Actions 요약
+.github/test_monitor.py   배포 구간과 오류 판정 단위 테스트
 README.md          설치 및 실행 안내
 .gitignore         공유할 파일의 허용 목록
 ```
